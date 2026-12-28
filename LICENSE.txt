@@ -1,6 +1,6 @@
 Volatility Software License
 Version 1.0 dated October 3, 2019.
-This license covers the vol3-terminals software, Copyright 2026 Enoch208.
+This license covers the vol3-terminals software, Copyright 2026 damishafe.
 
 Software
 The software referred to in this license includes the software named above, and any data (such as operating system profiles or configuration information), and documentation provided with the software.

@@ -106,7 +106,7 @@ footer p{margin:0 0 .5em}
 </head>
 <body>
 <header class="band top"><div class="in">
-<nav aria-label="Main"><b>vol3-terminals</b><a href="#results">Results</a><a href="#how">How it works</a><a href="#run">Run it</a><a href="#limits">Limits</a><a href="https://github.com/Enoch208/vol3-terminals">GitHub</a></nav>
+<nav aria-label="Main"><b>vol3-terminals</b><a href="#results">Results</a><a href="#how">How it works</a><a href="#run">Run it</a><a href="#limits">Limits</a><a href="https://github.com/damishafe/vol3-terminals">GitHub</a></nav>
 <div class="lead">
 <h1>Recover what was typed into a Linux terminal</h1>
 <p>Two Volatility 3 plugins that read the kernel's own terminal buffers from a memory image. The commands are still there after <code>history -c</code>, and so is the output that bash history never had.</p>
@@ -168,13 +168,13 @@ footer p{margin:0 0 .5em}
 <div>
 <h2>Run it</h2>
 <p>You need Volatility 3, a memory image of a 64-bit Intel Linux machine, and the symbol table for its exact kernel.</p>
-<div class="code"><pre id="c1">git clone https://github.com/Enoch208/vol3-terminals
+<div class="code"><pre id="c1">git clone https://github.com/damishafe/vol3-terminals
 cd vol3-terminals</pre><button type="button" data-copy="c1">Copy</button></div>
 <p>List the terminals and who uses them:</p>
 <div class="code"><pre id="c2">vol -p plugins -s symbols -f image linux.terminals.List</pre><button type="button" data-copy="c2">Copy</button></div>
 <p>Show the text, and search for closed sessions too:</p>
 <div class="code"><pre id="c3">vol -p plugins -s symbols -f image linux.terminals.Text --scan</pre><button type="button" data-copy="c3">Copy</button></div>
-<p>The <a href="https://github.com/Enoch208/vol3-terminals#readme">README</a> covers every option and column, and how to build the test image yourself with Docker.</p>
+<p>The <a href="https://github.com/damishafe/vol3-terminals#readme">README</a> covers every option and column, and how to build the test image yourself with Docker.</p>
 </div>
 <div id="limits">
 <h2>What it cannot do</h2>
@@ -193,7 +193,7 @@ cd vol3-terminals</pre><button type="button" data-copy="c1">Copy</button></div>
 
 <footer class="band"><div class="in">
 <p><strong class="mono">vol3-terminals</strong> is an entry to the 2026 Volatility Plugin Contest. It is not an official Volatility project.</p>
-<p><a href="https://github.com/Enoch208/vol3-terminals">Source on GitHub</a>, under the Volatility Software License 1.0. Built with help from an AI assistant (Claude), including the idea, code, tests and documentation.</p>
+<p><a href="https://github.com/damishafe/vol3-terminals">Source on GitHub</a>, under the Volatility Software License 1.0. Built with help from an AI assistant (Claude), including the idea, code, tests and documentation.</p>
 </div></footer>
 
 <script>

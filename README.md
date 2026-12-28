@@ -4,7 +4,7 @@ Volatility 3 plugins that recover what was typed into a Linux machine's terminal
 
 `linux.terminals.List` shows every open terminal and who is using it. `linux.terminals.Text` shows the text. With `--scan`, both also look for text from terminals that have since been closed.
 
-You can try a model of the buffer on the [project page](https://enoch208.github.io/vol3-terminals/).
+You can try a model of the buffer on the [project page](https://damishafe.github.io/vol3-terminals/).
 
 ## Why this matters
 
@@ -24,7 +24,7 @@ The two approaches work best together. Bash history has times and can reach furt
 You need Volatility 3 (tested with 2.28.2, on Python 3.8 and 3.13), a memory image of a 64-bit Intel Linux machine, and a [symbol table](https://volatility3.readthedocs.io/en/latest/symbol-tables.html) for its exact kernel.
 
 ```sh
-git clone https://github.com/Enoch208/vol3-terminals
+git clone https://github.com/damishafe/vol3-terminals
 cd vol3-terminals
 vol -p plugins -s <symbols folder> -f <image> linux.terminals.List
 vol -p plugins -s <symbols folder> -f <image> linux.terminals.Text
@@ -41,7 +41,7 @@ To install the plugins permanently, copy both folders inside `plugins` into one 
 
 ## A worked example
 
-The sample is the memory of a machine called `web1`. Several people are logged in to it, or left something running. All names, addresses and passwords are invented. Download `sample.zip` (93 MB, 826 MB unpacked) from the [releases page](https://github.com/Enoch208/vol3-terminals/releases), and unpack it in this folder. It holds the image, its symbol table and a record of what was really typed. The [demo](demo) can also build one like it.
+The sample is the memory of a machine called `web1`. Several people are logged in to it, or left something running. All names, addresses and passwords are invented. Download `sample.zip` (93 MB, 826 MB unpacked) from the [releases page](https://github.com/damishafe/vol3-terminals/releases), and unpack it in this folder. It holds the image, its symbol table and a record of what was really typed. The [demo](demo) can also build one like it.
 
 Start with the list. This is part of it, with some rows and columns left out:
 
