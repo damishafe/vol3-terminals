@@ -34,8 +34,8 @@ class Fields(interfaces.plugins.PluginInterface):
                 fields["leader comm"] = terminal.leader.comm
             for name, field in fields.items():
                 physical = layer.translate(field.vol.offset)[0]
-                yield 0, (terminal.name, name, format_hints.Hex(physical))
+                yield 0, (terminal.name, finder.filesystem(tty), name, format_hints.Hex(physical))
 
     def run(self):
-        columns = [("Terminal", str), ("Field", str), ("Address", format_hints.Hex)]
+        columns = [("Terminal", str), ("Devpts", str), ("Field", str), ("Address", format_hints.Hex)]
         return renderers.TreeGrid(columns, self._generator())

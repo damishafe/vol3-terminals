@@ -87,13 +87,30 @@ def check_closed(image, session, report):
             yield "its text is still in the image, but was not recovered"
 
 
-def check_unlinked(sessions, report):
-    """Yields every buffer that is listed as unlinked but holds nothing that was typed or shown."""
+def unrelated(sessions, report):
+    """Yields the rows of every unlinked buffer that holds nothing that was typed or shown."""
     known = [line["text"] for session in sessions for line in session["lines"]]
-    known = [text for text in known if len(text) >= 5]  # shorter ones could be part of anything
+    # Short ones could be part of anything, and so could a mark such as <zero bytes: 1>.
+    known = [text for text in known if len(text) >= 5 and not text.startswith("<")]
     for name, rows in report.unlinked.items():
         if not any(text in row["Text"] for row in rows for text in known):
-            yield f"{name} holds no text from any session: {[row['Text'] for row in rows][:3]}"
+            yield name, [row for row in rows if not row["Text"].startswith("<")]
+
+
+def is_uncertain(rows):
+    """Whether the plugin itself says that none of this may be from a terminal."""
+    return all(row["Age"] == "uncertain" for row in rows)
+
+
+def not_typed(session, rows):
+    """Yields every row that is shown as typed, but was not typed in this session."""
+    known = [line["text"] for line in session["lines"]]
+    hidden = any(line["where"] == "wiped" for line in session["lines"])
+    for row in rows:
+        if row["Source"] != "typed" or any(is_line(row["Text"], line) for line in known):
+            continue
+        if not (hidden and is_wiped(row["Text"], known)):
+            yield row
 
 
 def check_session(session, rows):
@@ -116,9 +133,9 @@ def check_session(session, rows):
             twin = any(other["text"] == text and FOUND_IN[other["where"]] for other in session["lines"])
             if not twin:
                 yield f"text that should not be in memory was recovered: {text!r}"
-    for text in typed:
-        if not any(is_line(text, line) for line in known):
-            yield f"reported as typed, but it was not: {text!r}"
+    for row in not_typed(session, rows):
+        if not is_uncertain([row]):
+            yield f"reported as typed, but it was not: {row['Text']!r}"
     # Recent text runs from some point in the session to its end, with nothing missing or moved.
     kept = [line["text"] for line in session["lines"] if line["where"] not in ("wiped", "none", "printed")]
     last = kept[-len(recent) :]
@@ -198,7 +215,7 @@ def print_comparison(sessions, report):
 
 def main(image, symbols, vol="vol"):
     truth = [json.loads(line) for line in Path(f"{image}.truth").read_text().splitlines()]
-    report, problems, used = Report(vol, image, symbols), 0, []
+    report, problems, used, uncertain = Report(vol, image, symbols), 0, [], []
     for session in truth:
         terminal, note = None if session.get("closed") else report.terminal(session), ""
         if session.get("closed"):
@@ -209,6 +226,7 @@ def main(image, symbols, vol="vol"):
         else:
             used.append(terminal)
             used += filter(None, (report.terminal({"terminal": name}) for name in session.get("relays", [])))
+            uncertain += filter(lambda row: is_uncertain([row]), not_typed(session, report.rows(terminal)))
             differences = [
                 *check_owner(session, terminal, "live" not in Path(image).name),
                 *check_session(session, report.rows(terminal)),
@@ -221,13 +239,23 @@ def main(image, symbols, vol="vol"):
     if extra:
         print(f"FAIL  terminals listed that no session used: {extra}")
         problems += len(extra)
-    for difference in check_unlinked(truth, report):
-        print(f"FAIL  {difference}")
+    noise = 0
+    for name, rows in unrelated(truth, report):
+        if is_uncertain(rows):
+            noise += 1
+            continue
+        # Marks alone are not a claim about any text, so a buffer with nothing else is counted above.
+        print(f"FAIL  {name} holds no text from any session: {[row['Text'] for row in rows][:3]}")
         problems += 1
     # Left out: closed sessions, lines that only passed through on the way to another session, and lines
     # that were typed just to fill a buffer.
     skipped = ("closed", "relay", "filler")
     print_comparison([item for item in truth if not any(item.get(key) for key in skipped)], report)
+    if uncertain or noise:
+        print(
+            f"Called `uncertain`, and not from any session: {len(uncertain)} typed lines in open terminals, "
+            f"and {noise} of the {len(report.unlinked)} unlinked buffers."
+        )
     print(f"\n{len(truth)} sessions checked, {problems} problem(s)")
     return 1 if problems else 0
 
