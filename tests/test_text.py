@@ -210,6 +210,7 @@ def test_line_redrawn_shorter_keeps_the_old_line_apart():
         b"\x1b[1K\rall files are fine",
         b"\r\x1b[90X\rall files are fine",
         b"\r\x1b[90Pall files are fine",
+        b"\r\x1b[90@\rall files are fine",
     ],
 )
 def test_text_that_a_program_prints_over_is_still_shown(hide):
@@ -219,6 +220,11 @@ def test_text_that_a_program_prints_over_is_still_shown(hide):
 
 def test_correcting_a_command_after_an_empty_line_does_not_repeat_it():
     assert screen_lines(b"\x1b[?2004l\r$ cat xy\x08\x1b[K\x08\x1b[Kz\r\n") == ["$ cat z"]
+    assert screen_lines(b"abc\r\x1b[3Cdef\x08\x1b[K\r\n") == ["abcde"]
+
+
+def test_text_pushed_off_the_edge_of_the_window_is_still_shown():
+    assert screen_lines(b"rm -rf /srv\r\x1b[80@all fine\r\n", 80) == ["rm -rf /srv", "all fine"]
 
 
 @pytest.mark.parametrize("width", [60, 100, 132])

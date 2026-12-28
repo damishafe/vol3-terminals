@@ -7,7 +7,7 @@ import unicodedata
 TAB_WIDTH = 8
 CUT = "[...]"  # stands for the lost beginning of a line
 DEFAULT_WIDTH = 80  # what programs assume when the terminal does not give its width
-WIDEST = 1000  # no cursor movement is taken to be longer, so hostile text cannot fill the memory
+WIDEST = 1000  # how far past its text a line can reach if the width is not known
 
 # What a program sends to a screen. A string, such as a window title, must be complete and hold only
 # ordinary characters. Otherwise the text that follows an unfinished one would be hidden.
@@ -187,7 +187,7 @@ def screen_lines(data, width=0, cut=False):
     width = width or len(text) + WIDEST
     lines, line, position = [], [], 0
     row = column = 0  # where the current row starts in the line, and the cursor's place in that row
-    returned = False  # whether the cursor went back to the start of a row that has text in it
+    returned = False  # whether the cursor went back to the start of the row
 
     def is_blank(start, end=None):
         return not "".join(line[start:end]).strip()
@@ -206,7 +206,7 @@ def screen_lines(data, width=0, cut=False):
         escape = SCREEN_ESCAPE.match(text, position) if character == "\x1b" else None
         position = escape.end() if escape else position + 1
         if escape:
-            final, count = escape["final"], min(_count(escape), width, WIDEST)
+            final, count = escape["final"], min(_count(escape), width)
             cursor = row + column
             if final and final in "HfABJ":
                 # The program moved to another part of the screen.
@@ -265,7 +265,7 @@ def screen_lines(data, width=0, cut=False):
             line[cursor : cursor + len(cells)] = cells
             column += len(cells)
             continue
-        if not column and not is_blank(row):
+        if not column:
             returned = True
     lines.append(line)
     return _readable(lines, cut)
