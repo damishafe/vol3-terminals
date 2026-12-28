@@ -1,0 +1,23 @@
+#!/bin/sh
+# First process on both test machines. The kernel command line says which one this is.
+export PATH=/usr/sbin:/usr/bin:/sbin:/bin HOME=/root TERM=xterm
+mount -t proc proc /proc
+mount -t sysfs sys /sys
+mount -t devtmpfs dev /dev 2>/dev/null
+mkdir -p /dev/pts /run/sshd
+mount -t devpts -o gid=5,mode=620,ptmxmode=666 devpts /dev/pts
+mount -t tmpfs tmpfs /tmp
+role=victim; address=10.0.0.1
+grep -q role=attacker /proc/cmdline && { role=attacker; address=10.0.0.2; }
+[ $role = attacker ] && hostname web2 || hostname web1
+printf '127.0.0.1 localhost\n10.0.0.1 web1\n10.0.0.2 web2\n' > /etc/hosts
+ip link set lo up
+for module in failover net_failover virtio_net; do
+    [ -f /modules/$module.ko ] && insmod /modules/$module.ko
+done
+nic=$(ls /sys/class/net | grep -v lo | head -1)
+ip address add $address/24 dev "$nic" && ip link set "$nic" up
+/usr/sbin/sshd
+echo "READY $role on $nic, kernel $(uname -r)"
+[ $role = attacker ] && python3 /typing.py
+sleep 36000
