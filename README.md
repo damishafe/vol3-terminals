@@ -4,6 +4,8 @@ Volatility 3 plugins that recover what was typed into a Linux machine's terminal
 
 `linux.terminals.List` shows every open terminal and who is using it. `linux.terminals.Text` shows the text. With `--scan`, both also look for text from terminals that have since been closed.
 
+You can try a model of the buffer on the [project page](https://enoch208.github.io/vol3-terminals/).
+
 ## Why this matters
 
 When someone works on a Linux machine through a terminal, an investigator wants to know what they did there. Volatility 3 answers part of that with `linux.bash`, which reads the command history that bash keeps in its own memory. That leaves gaps:
@@ -39,7 +41,7 @@ To install the plugins permanently, copy both folders inside `plugins` into one 
 
 ## A worked example
 
-The sample is the memory of a machine called `web1`. Several people are logged in to it, or left something running. All names, addresses and passwords are invented.
+The sample is on the [releases page](https://github.com/Enoch208/vol3-terminals/releases), and the [demo](demo) can build one like it. It is the memory of a machine called `web1`. Several people are logged in to it, or left something running. All names, addresses and passwords are invented.
 
 Start with the list. This is part of it, with some rows and columns left out:
 

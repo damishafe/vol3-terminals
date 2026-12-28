@@ -40,7 +40,7 @@ def test_only_possible_settings_are_taken_for_a_terminal(counters, special, sour
 
 @pytest.fixture
 def scanner():
-    places = {name: number * 8 for number, name in enumerate(COUNTERS)} | {"char_map": 64}
+    places = dict({name: number * 8 for number, name in enumerate(COUNTERS)}, char_map=64)
     return BufferScanner(SimpleNamespace(relative_child_offset=places.get))
 
 
