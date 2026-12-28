@@ -135,7 +135,7 @@ footer p{margin:0 0 .5em}
 <h2>It recovered 47 of 49 typed lines</h2>
 <p>The test machine had 15 sessions open: shells with their history cleared, a Python prompt, SSH to a second machine, <code>sudo</code>, tmux, a container and a reverse shell. The two missing lines are passwords that Linux wipes itself.</p>
 <div class="bars" id="bars"></div>
-<p>The results were the same on four kernels, from Linux 4.15 to 6.17, with the machine paused and with it still running. These are test machines with known text. On a real one, it depends on how busy the terminals were.</p>
+<p>The same lines were recovered on four kernels, from Linux 4.15 to 6.17, with the machine paused and with it still running. On 4.15 there was also old data that nobody typed, which is <a href="#limits">labelled</a>. These are test machines with known text. On a real one, it depends on how busy the terminals were.</p>
 <div class="facts">
 <div><h3>Screen output</h3><p>What programs printed to an SSH, tmux or terminal window, not only the commands.</p></div>
 <div><h3>The next machine</h3><p>After <code>ssh</code>, the commands and output from the other machine pass through this one's buffers.</p></div>
@@ -182,7 +182,8 @@ cd vol3-terminals</pre><button type="button" data-copy="c1">Copy</button></div>
 <li><strong>4,096 bytes each way.</strong> On a busy terminal, that can be less than one screen of output.</li>
 <li><strong>Terminals only.</strong> A command sent through a web shell or <code>ssh host command</code> never passes through one.</li>
 <li><strong>Leftover lines can be joined.</strong> Press Ctrl-C in the model above, type a few letters and press Ctrl-C again. You will see a command that nobody typed. Treat these lines as leads.</li>
-<li><strong>Closed sessions fade fast.</strong> Their memory is soon used for something else.</li>
+<li><strong>Closed sessions fade fast.</strong> Their memory is soon used for something else. In three of the four test images, one of three was still there. In the fourth, none was.</li>
+<li><strong>Older kernels add noise.</strong> Before Linux 4.18, a new terminal could start with old data from elsewhere in memory. That text is called <code>uncertain</code>. On 4.15, 7 of the 9 closed buffers that <code>--scan</code> listed held nothing else.</li>
 <li><strong>Not tested with LiME or AVML.</strong> The test images were made from outside the machine.</li>
 <li><strong>Root can change anything</strong> in kernel memory, including these buffers.</li>
 </ul>
