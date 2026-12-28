@@ -7,6 +7,7 @@ import unicodedata
 TAB_WIDTH = 8
 CUT = "[...]"  # stands for the lost beginning of a line
 DEFAULT_WIDTH = 80  # what programs assume when the terminal does not give its width
+WIDEST = 1000  # no cursor movement is taken to be longer, so hostile text cannot fill the memory
 
 # What a program sends to a screen. A string, such as a window title, must be complete and hold only
 # ordinary characters. Otherwise the text that follows an unfinished one would be hidden.
@@ -64,7 +65,28 @@ def split_ring(data, head):
     if head >= len(data):
         cut = head % len(data)
         return b"", data[cut:] + data[:cut]
-    return data[head:].strip(b"\0"), data[:head]
+    return data[head:], data[:head]
+
+
+def used(data, absent):
+    """Cuts off the end of a buffer that was never written to, which is still zero.
+
+    `absent` holds a one for each byte that is not in the image. Those are read as zeros too, so they
+    count as used if the text runs on into them.
+    """
+    end = len(data.rstrip(b"\0"))
+    while absent[end : end + 1] == b"\1":
+        end += 1
+    return data[:end], absent[:end]
+
+
+def mark_missing(data, absent):
+    """Replaces each run of bytes that are not in the image with a line that says how many there are."""
+    parts, position = [], 0
+    for gap in re.finditer(b"\1+", absent):
+        parts += [data[position : gap.start()], b"\n<%d bytes missing>\n" % len(gap[0])]
+        position = gap.end()
+    return b"".join(parts) + data[position:]
 
 
 def only_text(data):
@@ -87,6 +109,9 @@ def typed_lines(data, cut=False):
 
     Keys that change a line in a way that cannot be known, such as Tab, are named instead. `cut` says
     that the first line may have lost its beginning.
+
+    Text holds no zero bytes, so they are marked. The kernel writes them over what was typed at a hidden
+    prompt, and stores one for a Ctrl-D that ends some input.
     """
     text = data.decode("utf-8", errors="replace")
     lines, line, position = [], [], 0
@@ -101,8 +126,14 @@ def typed_lines(data, cut=False):
         moved = any(len(item) > 1 for item in line)
         if name:
             line.append(name)
-        elif character in "\r\n\0":
+        elif character in "\r\n":
             lines.append(line)
+            line = []
+        elif character == "\0":
+            start = position - 1
+            while text[position : position + 1] == "\0":
+                position += 1
+            lines += [line, [f"<zero bytes: {position - start}>"]]
             line = []
         elif character in "\x7f\x08":
             if not line or len(line[-1]) == 1:
@@ -145,28 +176,49 @@ def _last_word(line):
 def screen_lines(data, width=0, cut=False):
     """Returns the lines shown on a terminal, as they looked once each line was finished.
 
-    `width` is the number of columns in the window. A line that reached the edge continues on the next
-    row, and is returned as one line. Moving the cursor then only affects that last row.
+    If a program goes back to the start of a row and then replaces or erases what is there, the line is
+    also returned as it was before. Otherwise that would be an easy way to hide it.
+
+    `width` is the number of columns in the window, or 0 if it is not known. A line that reached the edge
+    continues on the next row, and is returned as one line. Moving the cursor then only affects that last
+    row.
     """
-    width = width or DEFAULT_WIDTH
     text = data.decode("utf-8", errors="replace")
+    width = width or len(text) + WIDEST
     lines, line, position = [], [], 0
     row = column = 0  # where the current row starts in the line, and the cursor's place in that row
+    returned = False  # whether the cursor went back to the start of a row that has text in it
+
+    def is_blank(start, end=None):
+        return not "".join(line[start:end]).strip()
+
+    def keep(start, end=None, always=False):
+        """Keeps the line as it is now, if the part that is about to go should not be lost."""
+        nonlocal returned
+        if not (returned or always) or is_blank(start, end):
+            return False
+        lines.append(line[:])
+        returned = False
+        return True
+
     while position < len(text):
         character = text[position]
         escape = SCREEN_ESCAPE.match(text, position) if character == "\x1b" else None
         position = escape.end() if escape else position + 1
         if escape:
-            final, count = escape["final"], min(_count(escape), width)
+            final, count = escape["final"], min(_count(escape), width, WIDEST)
             cursor = row + column
             if final and final in "HfABJ":
                 # The program moved to another part of the screen.
                 lines.append(line)
-                line, row, column = [], 0, 0
+                line, row, column, returned = [], 0, 0, False
             elif final == "K" and escape["args"] == "1":
+                keep(row, cursor + 1, always=True)
                 line[row : cursor + 1] = " " * len(line[row : cursor + 1])
             elif final == "K":
-                del line[row if escape["args"] == "2" else cursor :]
+                whole_row = escape["args"] == "2"
+                keep(row if whole_row else cursor, always=whole_row)
+                del line[row if whole_row else cursor :]
             elif final == "C":
                 column = min(column + count, width - 1)
             elif final == "D":
@@ -174,16 +226,19 @@ def screen_lines(data, width=0, cut=False):
             elif final == "G":
                 column = count - 1
             elif final == "P":
+                keep(cursor, cursor + count)
                 del line[cursor : cursor + count]
             elif final == "X":
+                keep(cursor, cursor + count)
                 erased = line[cursor : cursor + count]
                 line[cursor : cursor + count] = " " * len(erased)
             elif final == "@":
+                keep(max(cursor, row + width - count))  # what is pushed off the edge
                 line[cursor:cursor] = " " * count
                 del line[row + width :]
         elif character in "\n\0":
             lines.append(line)
-            line, row, column = [], 0, 0
+            line, row, column, returned = [], 0, 0, False
         elif character == "\r":
             if column == DEFAULT_WIDTH + 1 and line[-1] == " ":
                 # Shells continue a command on the next row by printing a space and "\r" at the edge.
@@ -201,9 +256,17 @@ def screen_lines(data, width=0, cut=False):
                 continue
             if column + len(cells) > width:
                 row, column = row + max(width, column), 0
-            line += " " * (row + column - len(line))
-            line[row + column : row + column + len(cells)] = cells
+            cursor = row + column
+            if cursor >= len(line):
+                returned = False
+            elif keep(cursor):
+                del line[cursor:]
+            line += " " * (cursor - len(line))
+            line[cursor : cursor + len(cells)] = cells
             column += len(cells)
+            continue
+        if not column and not is_blank(row):
+            returned = True
     lines.append(line)
     return _readable(lines, cut)
 

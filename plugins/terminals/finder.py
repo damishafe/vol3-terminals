@@ -19,6 +19,7 @@ from volatility3.framework.objects import utility
 from volatility3.plugins.linux import pslist
 
 from .buffer import Buffer, read_buffer
+from .scanner import Unlinked, find_unlinked
 
 # Values from the kernel's headers.
 DEVPTS_SUPER_MAGIC = 0x1CD1
@@ -54,6 +55,7 @@ class TerminalFinder:
         self.terminals: dict[int, Terminal] = {}
         self.listed: set[int] = set()  # the addresses of the processes in the process list
         self.newest = 0  # when the last of them started
+        self.incomplete = False  # whether an open terminal could not be read
 
     def find(self) -> list[Terminal]:
         for search in (self._from_processes, self._from_devpts, self._from_drivers):
@@ -77,6 +79,19 @@ class TerminalFinder:
         data = self.kernel.object("n_tty_data", offset=int(tty.disc_data), absolute=True)
         counters = int(data.read_head), int(data.read_tail)
         return read_buffer(self.layer, data.read_buf.vol.offset, *counters, self.clears_buffers())
+
+    def find_unlinked(self, progress_callback=None) -> list[Unlinked]:
+        """Searches memory for text that closed terminals left. Call `find` first."""
+        in_use = set()
+        for terminal in self.terminals.values():
+            for end in (lambda: terminal.tty, lambda: terminal.tty.link):
+                try:
+                    if end() and end().disc_data:
+                        address = int(end().disc_data) & self.layer.address_mask
+                        in_use.add(self.layer.translate(address)[0])
+                except exceptions.InvalidAddressException:
+                    self.incomplete = True
+        return find_unlinked(self.context, self.kernel, in_use, self.clears_buffers(), progress_callback)
 
     def clears_buffers(self) -> bool:
         """Whether this kernel clears a terminal's buffer when the terminal is opened.
@@ -116,6 +131,7 @@ class TerminalFinder:
                 tty = self._tty(offset)
                 self.terminals[offset] = Terminal(terminal_name(tty), tty)
         except (exceptions.InvalidAddressException, ValueError):
+            self.incomplete = True
             return None
         self.terminals[offset].seen_in.add(seen_in)
         return self.terminals[offset]

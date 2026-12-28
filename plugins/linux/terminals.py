@@ -1,4 +1,4 @@
-"""Recovers what was typed into, and shown on, the open terminals of a Linux machine."""
+"""Recovers what was typed into, and shown on, the terminals of a Linux machine."""
 
 from __future__ import annotations  # Volatility still supports Python 3.8
 
@@ -12,6 +12,7 @@ from volatility3.framework.objects import utility
 from volatility3.plugins.linux import pslist
 from volatility3.plugins.terminals.buffer import Buffer
 from volatility3.plugins.terminals.finder import Terminal, TerminalFinder
+from volatility3.plugins.terminals.scanner import BufferScanner, Unlinked
 from volatility3.plugins.terminals.text import printable, screen_lines, typed_lines
 
 vollog = logging.getLogger(__name__)
@@ -41,6 +42,15 @@ class TerminalPlugin:
                 optional=True,
                 description="Only show the terminals these process IDs use",
             ),
+            requirements.VersionRequirement(
+                name="buffer_scanner", component=BufferScanner, version=(1, 0, 0)
+            ),
+            requirements.BooleanRequirement(
+                name="scan",
+                default=False,
+                optional=True,
+                description="Also search all of memory for text that closed terminals left",
+            ),
             *cls.options(),
         ]
 
@@ -65,6 +75,9 @@ class TerminalPlugin:
     def rows(self, finder: TerminalFinder, terminal: Terminal) -> Iterator[tuple]:
         raise NotImplementedError
 
+    def unlinked_rows(self, name: str, found: Unlinked) -> Iterator[tuple]:
+        raise NotImplementedError
+
     def _generator(self):
         finder = TerminalFinder(self.context, self.config["kernel"])
         wanted = set(self.config.get("pid") or [])
@@ -75,6 +88,19 @@ class TerminalPlugin:
             if not wanted or wanted & terminal.pids:
                 for row in self.rows(finder, terminal):
                     yield 0, row
+        if not self.config["scan"]:
+            return
+        if wanted:
+            vollog.warning("--scan was skipped, because text from closed terminals belongs to no process")
+            return
+        unlinked = finder.find_unlinked(self._progress_callback)
+        if unlinked and finder.incomplete:
+            vollog.warning(
+                "Some open terminals could not be read, so text listed as unlinked may be from one of them"
+            )
+        for number, found in enumerate(unlinked, 1):
+            for row in self.unlinked_rows(f"unlinked/{number}", found):
+                yield 0, row
 
     def run(self):
         return renderers.TreeGrid(self.columns, self._generator())
@@ -106,15 +132,18 @@ def owner(terminal: Terminal) -> tuple:
     """The PID, name and user ID of the process that started the session."""
     leader = terminal.leader
     if not leader:
-        return (renderers.NotAvailableValue(),) * 3
+        return NO_OWNER
     user = (
         int(leader.cred.uid) if leader.cred and leader.cred.is_readable() else renderers.NotAvailableValue()
     )
     return int(leader.pid), process_name(leader), user
 
 
+NO_OWNER = (renderers.NotAvailableValue(),) * 3
+
+
 class List(TerminalPlugin, interfaces.plugins.PluginInterface):
-    """Lists open terminals, who uses them, and how much text each one still holds."""
+    """Lists terminals, who uses them, and how much text each one still holds."""
 
     columns = [
         ("Terminal", str), ("Devpts", str), ("PID", int), ("Process", str), ("UID", int), ("Attached", str),
@@ -138,11 +167,8 @@ class List(TerminalPlugin, interfaces.plugins.PluginInterface):
         for source, buffer in self.buffers(finder, terminal):
             sizes[source] = buffer.size
             missing += buffer.missing
-            if self.config["dump"] and buffer.raw.strip(b"\0"):
-                pid = int(terminal.leader.pid) if terminal.leader else "unknown"
-                with self.open(f"{terminal.name.replace('/', '-')}.pid-{pid}.{source}.bin") as output:
-                    output.write(buffer.raw)
-                files.append(output.preferred_filename)
+            pid = int(terminal.leader.pid) if terminal.leader else "unknown"
+            files += self.save(f"{terminal.name}.pid-{pid}.{source}", buffer)
         yield (
             terminal.name, finder.filesystem(terminal.tty) if terminal.name.startswith("pts/") else "-",
             *owner(terminal), describe(terminal.attached), describe(terminal.hidden, finder.just_started), describe(terminal.opened_by),
@@ -150,9 +176,25 @@ class List(TerminalPlugin, interfaces.plugins.PluginInterface):
             ", ".join(files) or "-",
         )  # fmt: skip
 
+    def unlinked_rows(self, name, found):
+        sizes = [found.buffer.size if found.source == source else 0 for source in ("typed", "screen")]
+        files = self.save(f"{name}.{found.address:#x}.{found.source}", found.buffer)
+        yield (
+            name, "-", *NO_OWNER, "-", "-", "-", f"memory at {found.address:#x}", *sizes, found.buffer.missing,
+            ", ".join(files) or "-",
+        )  # fmt: skip
+
+    def save(self, name: str, buffer: Buffer) -> list[str]:
+        """Saves a buffer that holds anything, if that was asked for. Returns the names of the files."""
+        if not self.config["dump"] or not buffer.raw.strip(b"\0"):
+            return []
+        with self.open(f"{name.replace('/', '-')}.bin") as output:
+            output.write(buffer.raw)
+        return [output.preferred_filename]
+
 
 class Text(TerminalPlugin, interfaces.plugins.PluginInterface):
-    """Shows what was typed into each open terminal, and what was on its screen."""
+    """Shows what was typed into each terminal, and what was on its screen."""
 
     columns = [
         ("Terminal", str), ("PID", int), ("Process", str), ("UID", int), ("Source", str), ("Age", str),
@@ -173,18 +215,24 @@ class Text(TerminalPlugin, interfaces.plugins.PluginInterface):
     def rows(self, finder, terminal):
         width = window_width(terminal.tty)
         for source, buffer in self.buffers(finder, terminal):
-            parts = [
-                (
-                    "leftover" if buffer.cleared else "uncertain",
-                    buffer.leftover if self.config["raw"] else buffer.leftover_text,
-                    buffer.leftover_cut,
-                ),
-                ("recent", buffer.recent, buffer.recent_cut),
-            ]
-            for age, data, cut in parts:
-                if self.config["raw"]:
-                    lines = [ascii(data.decode("latin-1"))[1:-1]] if data else []
-                else:
-                    lines = typed_lines(data, cut) if source == "typed" else screen_lines(data, width, cut)
-                for line in lines:
-                    yield terminal.name, *owner(terminal), source, age, line
+            for age, line in self.lines(source, buffer, width):
+                yield terminal.name, *owner(terminal), source, age, line
+
+    def unlinked_rows(self, name, found):
+        for age, line in self.lines(found.source, found.buffer, width=0):
+            yield name, *NO_OWNER, found.source, age, line
+
+    def lines(self, source: str, buffer: Buffer, width: int) -> Iterator[tuple[str, str]]:
+        """Yields the age and text of each line in a buffer, or of its exact bytes."""
+        leftover = "leftover" if buffer.cleared else "uncertain"
+        if self.config["raw"]:
+            for age, data in ((leftover, buffer.leftover), ("recent", buffer.recent)):
+                if data:
+                    yield age, ascii(data.decode("latin-1"))[1:-1]
+            return
+        for age, data, cut in (
+            (leftover, buffer.leftover_text, buffer.leftover_cut),
+            ("recent", buffer.recent_text, buffer.recent_cut),
+        ):
+            for line in typed_lines(data, cut) if source == "typed" else screen_lines(data, width, cut):
+                yield age, line

@@ -191,5 +191,6 @@ def test_leftover_text_is_uncertain_if_the_kernel_did_not_clear_the_buffer(clear
             patch.setattr(Text, "config", {"raw": raw})
             return [row[-2:] for row in plugin.rows(finder, Terminal("pts/0", tty))]
 
-    assert rows(raw=False) == [*([] if not cleared else [(age, "^A")]), (age, "wget x"), ("recent", "id")]
+    before = [(age, "^A"), (age, "<zero bytes: 1>")] if cleared else []
+    assert rows(raw=False) == [*before, (age, "wget x"), ("recent", "id")]
     assert rows(raw=True) == [(age, r"\x01\x00wget x\r"), ("recent", r"id\r")]

@@ -45,6 +45,25 @@ def test_absent_page_is_counted_and_the_rest_is_still_read():
     assert (found.recent, found.missing) == (b"id\n", 94)
 
 
+def test_missing_end_is_marked_only_if_the_text_ran_on_into_it():
+    full = b"x" * PAGE
+    long = read_buffer(FakeLayer(full, absent=[1]), START, head=PAGE, tail=PAGE)
+    assert long.recent_text.endswith(b"xxx\n<94 bytes missing>\n")
+    assert long.size == PAGE - 94
+    old = read_buffer(FakeLayer(full, absent=[1]), START, head=3, tail=3)
+    assert old.recent_text == b"xxx"
+    assert old.leftover_text.endswith(b"xxx\n<94 bytes missing>\n")
+    short = read_buffer(FakeLayer(b"id\nold", absent=[1]), START, head=3, tail=3)
+    assert (short.recent_text, short.leftover_text, short.missing) == (b"id\n", b"old", 94)
+
+
+def test_only_the_known_part_of_a_closed_terminals_buffer_is_read():
+    found = read_buffer(FakeLayer(b"x" * PAGE), START, head=PAGE + 10, tail=PAGE + 10, known=PAGE - 94)
+    assert found.missing == 94
+    # The text starts at byte 10, runs into the part that is missing, and ends with the newest ten bytes.
+    assert found.recent_text == b"x" * (PAGE - 94 - 10) + b"\n<94 bytes missing>\n" + b"x" * 10
+
+
 def test_buffer_that_is_not_in_the_image_is_all_missing():
     found = read_buffer(FakeLayer(b"id\n", absent=[0, 1]), START, head=3, tail=3)
     assert (found.recent.strip(b"\0"), found.missing) == (b"", PAGE)
@@ -82,7 +101,7 @@ def test_unrelated_memory_is_told_apart_from_text_if_the_kernel_did_not_clear_th
     found = read_buffer(layer, START, head=3, tail=3, cleared=False)
     # The last byte is already unrelated, but it could have been the key Ctrl-X.
     text = b"wget http://203.0.113.9/x\rid\r\x18"
-    assert found.leftover_text.strip(b"\0") == text
+    assert found.leftover_text.strip(b"\n") == text
     assert found.leftover.startswith(JUNK)
     assert found.size == len(b"id\n") + len(text)
 

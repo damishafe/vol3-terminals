@@ -7,6 +7,7 @@ Exits with an error if any check fails.
 """
 
 import json
+import mmap
 import re
 import subprocess
 import sys
@@ -20,20 +21,24 @@ FOUND_IN = {
     "both": {"typed", "screen"},
     "typed": {"typed"},
     "screen": {"screen"},
+    "key": {"typed"},
+    "printed": {"screen"},
     "cut": set(),
     "gone": set(),
     "wiped": set(),
     "none": set(),
 }
 CUT = "[...]"  # how the plugin marks a line that has lost its beginning
+WIPED = re.compile(r"<zero bytes: \d+>")  # and what the kernel wiped
 
 
-def run_plugin(vol, image, symbols, plugin, *options):
+def run_plugin(vol, image, symbols, plugin, *options, warnings=False):
     command = [vol, "-q", "-r", "json", "-p", PLUGINS, "-s", symbols, "-f", image, plugin, *options]
     result = subprocess.run(command, capture_output=True, text=True)
     if result.returncode:
         raise SystemExit(result.stderr)
-    return json.loads(result.stdout)
+    rows = json.loads(result.stdout)
+    return (rows, result.stderr) if warnings else rows
 
 
 def check_owner(session, terminal, paused):
@@ -55,12 +60,50 @@ def is_line(shown, line):
     return line.endswith(shown[len(CUT) :]) if shown.startswith(CUT) else shown == line
 
 
+def is_wiped(text, known):
+    return bool(WIPED.fullmatch(text)) and text not in known
+
+
+def survived(image, session):
+    """Whether the exact keys that were typed in a session are still in the image.
+
+    This does not use Volatility. The keys lie in a row like this only in the terminal's own buffer.
+    """
+    keys = "".join(line["text"] + "\r" for line in session["lines"]).encode()
+    with open(image, "rb") as file, mmap.mmap(file.fileno(), 0, access=mmap.ACCESS_READ) as memory:
+        return memory.find(keys) != -1
+
+
+def check_closed(image, session, report):
+    """Yields what is wrong with how a closed session is reported."""
+    lines = [line["text"] for line in session["lines"] if line["text"] not in ("tty", "exit")]
+    if any(line in row["Text"] for row in report.text for line in lines):
+        yield "text of a closed session is reported as an open terminal's"
+    if survived(image, session):
+        found = (
+            [row["Text"] for row in rows if row["Source"] == "typed"] for rows in report.unlinked.values()
+        )
+        if [line["text"] for line in session["lines"]] not in found:
+            yield "its text is still in the image, but was not recovered"
+
+
+def check_unlinked(sessions, report):
+    """Yields every buffer that is listed as unlinked but holds nothing that was typed or shown."""
+    known = [line["text"] for session in sessions for line in session["lines"]]
+    known = [text for text in known if len(text) >= 5]  # shorter ones could be part of anything
+    for name, rows in report.unlinked.items():
+        if not any(text in row["Text"] for row in rows for text in known):
+            yield f"{name} holds no text from any session: {[row['Text'] for row in rows][:3]}"
+
+
 def check_session(session, rows):
     """Yields a description of every difference between the session and what was recovered."""
     typed = [row["Text"] for row in rows if row["Source"] == "typed"]
     recent = [row["Text"] for row in rows if row["Source"] == "typed" and row["Age"] == "recent"]
     screen = [row["Text"] for row in rows if row["Source"] == "screen"]
     known = [line["text"] for line in session["lines"]]
+    if any(line["where"] == "wiped" for line in session["lines"]):
+        typed, recent = ([text for text in texts if not is_wiped(text, known)] for texts in (typed, recent))
     for line in session["lines"]:
         text, expected = line["text"], FOUND_IN[line["where"]]
         if "typed" in expected and text not in typed:
@@ -77,7 +120,7 @@ def check_session(session, rows):
         if not any(is_line(text, line) for line in known):
             yield f"reported as typed, but it was not: {text!r}"
     # Recent text runs from some point in the session to its end, with nothing missing or moved.
-    kept = [line["text"] for line in session["lines"] if line["where"] not in ("wiped", "none")]
+    kept = [line["text"] for line in session["lines"] if line["where"] not in ("wiped", "none", "printed")]
     last = kept[-len(recent) :]
     if not recent or len(last) < len(recent) or not all(map(is_line, recent, last)):
         yield f"recent typed text is out of order or incomplete: {recent[:3]}..."
@@ -88,15 +131,28 @@ def check_session(session, rows):
             break
 
 
+def is_unlinked(row):
+    return row["Terminal"].startswith("unlinked/")
+
+
 class Report:
     """What the plugins say about one image."""
 
     def __init__(self, vol, image, symbols):
-        plugins = ["linux.terminals.Text", "linux.terminals.List", "linux.bash.Bash"]
+        plugins = [
+            ["linux.terminals.Text", "--scan"],
+            ["linux.terminals.List", "--scan"],
+            ["linux.bash.Bash"],
+        ]
         with ThreadPoolExecutor() as pool:
-            self.text, self.terminals, self.history = pool.map(
-                lambda plugin: run_plugin(vol, image, symbols, plugin), plugins
+            text, terminals, self.history = pool.map(
+                lambda plugin: run_plugin(vol, image, symbols, *plugin), plugins
             )
+        self.text = [row for row in text if not is_unlinked(row)]
+        self.terminals = [row for row in terminals if not is_unlinked(row)]
+        self.unlinked = {row["Terminal"]: [] for row in terminals if is_unlinked(row)}
+        for row in filter(is_unlinked, text):
+            self.unlinked[row["Terminal"]].append(row)
         shared = [row["Devpts"] for row in self.terminals if row["Terminal"].startswith("pts/")]
         self.main = Counter(shared).most_common(1)[0][0] if shared else None
 
@@ -125,6 +181,8 @@ def print_comparison(sessions, report):
         shown = [row["Text"] for row in report.rows(terminal)] if terminal else []
         commands = report.commands(terminal) if terminal else []
         for line in session["lines"]:
+            if line["where"] in ("key", "printed"):
+                continue
             counts[line["where"]] += 1
             counts["all"] += line["where"] != "none"
             if FOUND_IN[line["where"]]:
@@ -142,10 +200,10 @@ def main(image, symbols, vol="vol"):
     truth = [json.loads(line) for line in Path(f"{image}.truth").read_text().splitlines()]
     report, problems, used = Report(vol, image, symbols), 0, []
     for session in truth:
-        terminal = None if session.get("closed") else report.terminal(session)
+        terminal, note = None if session.get("closed") else report.terminal(session), ""
         if session.get("closed"):
-            leaked = [row for row in report.text if "goodbye" in row["Text"]]
-            differences = ["text of a closed session was reported"] if leaked else []
+            differences = list(check_closed(image, session, report))
+            note = " (recovered)" if survived(image, session) else " (its memory was used again)"
         elif not terminal:
             differences = ["terminal not listed"]
         else:
@@ -155,7 +213,7 @@ def main(image, symbols, vol="vol"):
                 *check_owner(session, terminal, "live" not in Path(image).name),
                 *check_session(session, report.rows(terminal)),
             ]
-        print(f"{'FAIL' if differences else 'PASS'}  {session['terminal']:8} {session['scenario']}")
+        print(f"{'FAIL' if differences else 'PASS'}  {session['terminal']:8} {session['scenario']}{note}")
         for difference in differences:
             print(f"      {difference}")
         problems += len(differences)
@@ -163,6 +221,9 @@ def main(image, symbols, vol="vol"):
     if extra:
         print(f"FAIL  terminals listed that no session used: {extra}")
         problems += len(extra)
+    for difference in check_unlinked(truth, report):
+        print(f"FAIL  {difference}")
+        problems += 1
     # Left out: closed sessions, lines that only passed through on the way to another session, and lines
     # that were typed just to fill a buffer.
     skipped = ("closed", "relay", "filler")
